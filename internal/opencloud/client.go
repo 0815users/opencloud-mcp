@@ -266,9 +266,10 @@ func (c *Client) Write(_ context.Context, sp Space, p string, data []byte) error
 	return nil
 }
 
-// dav is a WebDAV client of the space; the transport signs every request in.
+// dav is a WebDAV client of the space; the transport signs every request in. gowebdav escapes
+// its root itself: the ! of a share's id escaped already would reach OpenCloud as %2521, a 404.
 func (c *Client) dav(sp Space) *gowebdav.Client {
-	dav := gowebdav.NewAuthClient(c.spaceURL(sp), gowebdav.NewEmptyAuth())
+	dav := gowebdav.NewAuthClient(c.base+"/dav/spaces/"+sp.ID, gowebdav.NewEmptyAuth())
 	dav.SetTransport(c.http.Transport)
 	dav.SetTimeout(c.http.Timeout)
 

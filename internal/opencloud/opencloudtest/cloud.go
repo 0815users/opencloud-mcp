@@ -6,7 +6,9 @@
 // by is:favorite. A DELETE keeps what it removes in the space's trash and a PUT keeps what it
 // replaces as a version, both as WebDAV serves them. LibreGraph knows the accounts and groups, and
 // shares files, folders and spaces with them or by links, tags them, which the accounts it reaches accept,
-// decline and hide in their Shares space and are told of. Writes and shares are activities. The
+// decline and hide in their Shares space and are told of. A folder an account accepted is a
+// mountpoint among its spaces, whose WebDAV the owner's space answers, under the mountpoint's id
+// or the folder's own. Writes and shares are activities. The
 // app provider has one office app. An account signs in with its app token by basic auth, or with a bearer token the
 // trusted issuer made out for this cloud.
 package opencloudtest
@@ -200,7 +202,7 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Path == "/graph/v1.0/me/drives" {
-		c.drives(w, mine)
+		c.drives(w, user, mine)
 
 		return
 	}
@@ -235,7 +237,7 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Method == "REPORT" && r.URL.Path == "/dav/spaces/" {
+	if r.Method == methodReport && r.URL.Path == "/dav/spaces/" {
 		c.search(w, r, mine)
 
 		return
@@ -246,47 +248,89 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		p := path.Clean("/" + strings.TrimPrefix(r.URL.Path, s.dav.Prefix))
-
-		switch r.Method {
-		case "REPORT":
-			c.search(w, r, []*space{s})
-		case methodPropfind:
-			c.propfind(w, r, s, p)
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
-			if r.URL.Query().Get("preview") == "1" {
-				c.preview(w, r, s, p)
-			} else {
-				s.dav.ServeHTTP(w, r)
-			}
-		case methodCopy:
-			// golang.org/x/net/webdav copies within its own prefix only
-			if to, q, ok := elsewhere(mine, s, r.Header.Get("Destination")); ok {
-				c.copyAcross(w, r, s, p, to, q)
-			} else {
-				c.change(w, r, s, p)
-			}
-		case http.MethodDelete:
-			c.trash(r, s, p)
-			c.change(w, r, s, p)
-		case http.MethodPut:
-			c.keep(r, s, p)
-
-			c.mu.Lock()
-			c.record(s, p, "{user} added {resource} to {folder}", map[string]map[string]string{
-				keyUser: {keyDisplayName: displayName(user)}, "resource": {keyName: path.Base(p)}, "folder": {keyName: s.name},
-			})
-			c.mu.Unlock()
-
-			c.change(w, r, s, p)
-		default:
-			c.change(w, r, s, p)
-		}
+		c.serveDAV(w, r, user, mine, s, path.Clean("/"+strings.TrimPrefix(r.URL.Path, s.dav.Prefix)))
 
 		return
 	}
 
+	if c.mounted(w, r, user, mine) {
+		return
+	}
+
 	w.WriteHeader(http.StatusNotFound)
+}
+
+// mounted answers WebDAV in a folder shared with the user, under its id in the Shares space or
+// under the folder's own id, as the owner's space would answer it. False when the path is in no
+// such folder.
+func (c *Cloud) mounted(w http.ResponseWriter, r *http.Request, user string, mine []*space) bool {
+	c.mu.Lock()
+	mounts := c.mounts(user)
+	c.mu.Unlock()
+
+	for _, m := range mounts {
+		for _, prefix := range []string{"/dav/spaces/" + m.id(), "/dav/spaces/" + m.g.item} {
+			rest, ok := strings.CutPrefix(r.URL.Path, prefix)
+			if !ok || (rest != "" && !strings.HasPrefix(rest, "/")) || r.Method == methodReport {
+				continue
+			}
+
+			// the owner's space answers the request as one of its own
+			p := path.Join(m.p, path.Clean("/"+rest))
+			r.URL.Path, r.URL.RawPath = m.s.dav.Prefix+p, ""
+
+			if dest, err := url.Parse(r.Header.Get("Destination")); err == nil {
+				if q, ok := strings.CutPrefix(dest.Path, prefix+"/"); ok {
+					dest.Path, dest.RawPath = m.s.dav.Prefix+path.Join(m.p, path.Clean("/"+q)), ""
+					r.Header.Set("Destination", dest.String())
+				}
+			}
+
+			c.serveDAV(w, r, user, append(slices.Clip(mine), m.s), m.s, p)
+
+			return true
+		}
+	}
+
+	return false
+}
+
+// serveDAV answers the WebDAV request of p in the space s, one of the user's spaces.
+func (c *Cloud) serveDAV(w http.ResponseWriter, r *http.Request, user string, mine []*space, s *space, p string) {
+	switch r.Method {
+	case methodReport:
+		c.search(w, r, []*space{s})
+	case methodPropfind:
+		c.propfind(w, r, s, p)
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		if r.URL.Query().Get("preview") == "1" {
+			c.preview(w, r, s, p)
+		} else {
+			s.dav.ServeHTTP(w, r)
+		}
+	case methodCopy:
+		// golang.org/x/net/webdav copies within its own prefix only
+		if to, q, ok := elsewhere(mine, s, r.Header.Get("Destination")); ok {
+			c.copyAcross(w, r, s, p, to, q)
+		} else {
+			c.change(w, r, s, p)
+		}
+	case http.MethodDelete:
+		c.trash(r, s, p)
+		c.change(w, r, s, p)
+	case http.MethodPut:
+		c.keep(r, s, p)
+
+		c.mu.Lock()
+		c.record(s, p, "{user} added {resource} to {folder}", map[string]map[string]string{
+			keyUser: {keyDisplayName: displayName(user)}, "resource": {keyName: path.Base(p)}, "folder": {keyName: s.name},
+		})
+		c.mu.Unlock()
+
+		c.change(w, r, s, p)
+	default:
+		c.change(w, r, s, p)
+	}
 }
 
 // change lets the space's WebDAV change p, moving the etags of p and of a destination; a
@@ -474,12 +518,16 @@ func (s *space) etag(p string) int64 {
 	return 1
 }
 
-func (c *Cloud) drives(w http.ResponseWriter, spaces []*space) {
+func (c *Cloud) drives(w http.ResponseWriter, user string, spaces []*space) {
 	c.mu.Lock()
 
 	drives := make([]map[string]any, 0, len(spaces))
 	for _, s := range spaces {
 		drives = append(drives, s.driveJSON())
+	}
+
+	for _, m := range c.mounts(user) {
+		drives = append(drives, m.driveJSON())
 	}
 	c.mu.Unlock()
 
@@ -645,7 +693,7 @@ func (c *Cloud) item(s *space, p string, info fs.FileInfo, permissions bool) map
 	defer c.mu.Unlock()
 
 	it := map[string]any{
-		"id": fileID(s.id, p), keyName: info.Name(), "eTag": fmt.Sprintf(`"%d"`, s.etag(p)),
+		"id": fileID(s.id, p), keyName: info.Name(), keyETag: fmt.Sprintf(`"%d"`, s.etag(p)),
 		"lastModifiedDateTime": info.ModTime().UTC().Format(time.RFC3339Nano), "size": info.Size(),
 		keyWebURL: "https://cloud.example.com/f/" + url.PathEscape(fileID(s.id, p)),
 	}

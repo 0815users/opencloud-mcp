@@ -759,6 +759,97 @@ func TestLiveAFileIsSharedLinkedAcceptedAndUnshared(t *testing.T) {
 	}
 }
 
+// liveShare is a folder of the user's personal space, with guide.md in it, shared with the peer to
+// edit: the user's client and personal space, the folder, the peer's client and the share among
+// the peer's spaces. The folder goes when the test ends.
+func liveShare(t *testing.T) (*Client, Space, string, *Client, Space) {
+	t.Helper()
+
+	c, cloud, _ := live(t)
+	other := peer(t, cloud)
+
+	them, err := other.Me(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	spaces, err := c.Spaces(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	personal := spaces[slices.IndexFunc(spaces, func(s Space) bool { return s.Type == "personal" })]
+	dir := fmt.Sprintf("opencloud-mcp-shared-%d", time.Now().UnixNano())
+
+	if err := c.Write(t.Context(), personal, dir+"/guide.md", []byte("# Guide\n\nShared with the peer.")); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := c.dav(personal).RemoveAll("/" + dir); err != nil {
+			t.Errorf("removing %s: %v", dir, err)
+		}
+	})
+
+	if _, err := c.Share(t.Context(), personal, dir, []Person{them.Person}, "Can edit", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// OpenCloud accepts a share by default; one that is not shows up once accepted
+	if r, err := other.Accept(t.Context(), dir); err != nil || !r.Accepted {
+		t.Fatalf("accepting %+v %v", r, err)
+	}
+
+	var share Space
+
+	deadline := time.Now().Add(30 * time.Second)
+	for share.ID == "" && time.Now().Before(deadline) {
+		if spaces, err := other.Spaces(t.Context()); err == nil {
+			if i := slices.IndexFunc(spaces, func(s Space) bool { return s.Type == "mountpoint" && s.Name == dir }); i >= 0 {
+				share = spaces[i]
+			}
+		}
+
+		if share.ID == "" {
+			time.Sleep(time.Second)
+		}
+	}
+
+	if share.ID == "" {
+		t.Fatalf("%s is no space of %s", dir, them.Login)
+	}
+
+	return c, personal, dir, other, share
+}
+
+func TestLiveAFolderSharedWithThePeerIsWorkedIn(t *testing.T) {
+	c, personal, dir, other, share := liveShare(t)
+
+	if b, err := other.Read(t.Context(), share, "guide.md"); err != nil || !strings.HasPrefix(string(b), "# Guide") {
+		t.Errorf("reading in the share: %q %v", b, err)
+	}
+
+	if b, err := other.Head(t.Context(), share, "guide.md", 7); err != nil || string(b) != "# Guide" {
+		t.Errorf("the head of a file in the share: %q %v", b, err)
+	}
+
+	if err := other.Write(t.Context(), share, "notes/draft.md", []byte("The peer's note.")); err != nil {
+		t.Fatalf("writing in the share: %v", err)
+	}
+
+	if err := other.Move(t.Context(), share, "notes/draft.md", "notes/peer.md", false); err != nil {
+		t.Errorf("moving in the share: %v", err)
+	}
+
+	if _, err := other.Read(t.Context(), share, "nope.md"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a missing file in the share: %v", err)
+	}
+
+	if b, err := c.Read(t.Context(), personal, dir+"/notes/peer.md"); err != nil || string(b) != "The peer's note." {
+		t.Errorf("the owner reading the peer's note: %q %v", b, err)
+	}
+}
+
 func TestLiveAProjectSpaceIsMadeSharedDisabledAndDeleted(t *testing.T) {
 	c, cloud, _ := live(t)
 	other := peer(t, cloud)

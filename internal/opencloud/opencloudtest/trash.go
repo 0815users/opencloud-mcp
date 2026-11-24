@@ -18,6 +18,7 @@ const (
 	methodPropfind = "PROPFIND"
 	methodMove     = "MOVE"
 	methodCopy     = "COPY"
+	methodReport   = "REPORT"
 )
 
 // deleted is a file or folder in the trash of a space, its content kept in a file system of its

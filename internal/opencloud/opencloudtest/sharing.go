@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -25,6 +26,8 @@ const (
 	keyParent      = "parentReference"
 	keyCode        = "code"
 	keyMessage     = "message"
+	keyETag        = "eTag"
+	keyDriveType   = "driveType"
 )
 
 // the kinds of items a role is for
@@ -40,8 +43,59 @@ const (
 	canEdit = "Can edit"
 )
 
-// the Shares space every account has, holding what others share with it
-const jail = "shares-jail"
+// the Shares space every account has, holding what others share with it; a storage and a space,
+// as OpenCloud's id of it
+const jail = "shares$shares"
+
+// mount is a folder others share with an account that it accepted, a mountpoint of its Shares
+// space.
+type mount struct {
+	g *grant
+	// s is the owner's space, p the folder in it
+	s *space
+	p string
+}
+
+// id is the mount's id in the Shares space.
+func (m mount) id() string { return jail + "!" + m.g.id }
+
+// mounts are the folders shared with the user that it accepted, one for each folder; the caller
+// holds c.mu.
+func (c *Cloud) mounts(user string) []mount {
+	var out []mount
+
+	seen := map[string]bool{}
+
+	for _, g := range c.grants {
+		if seen[g.item] || !g.accepted[user] || !slices.Contains(c.reached(g), user) {
+			continue
+		}
+
+		sid, h, _ := strings.Cut(g.item, "!")
+		p := unhex(h)
+
+		for _, s := range c.spaces {
+			// a shared space is a membership, not a mountpoint
+			if info, err := s.fs.Stat(context.Background(), p); s.id == sid && p != "/" && err == nil && info.IsDir() {
+				seen[g.item] = true
+				out = append(out, mount{g: g, s: s, p: p})
+			}
+		}
+	}
+
+	return out
+}
+
+// driveJSON is the mount as LibreGraph lists a mountpoint among the drives; the caller holds c.mu.
+func (m mount) driveJSON() map[string]any {
+	return map[string]any{
+		"id": m.id(), keyName: path.Base(m.p), keyDriveType: "mountpoint",
+		"root": map[string]any{"id": m.id(), "remoteItem": map[string]any{
+			"id": m.g.item, keyName: path.Base(m.p), keyPath: m.p, "folder": map[string]any{}, keyETag: fmt.Sprintf(`"%d"`, m.s.etag(m.p)),
+		}},
+		keyWebURL: "https://cloud.example.com/f/" + url.PathEscape(m.id()),
+	}
+}
 
 // role is one of the sharing roles, for a file, a folder or a space ("root").
 type role struct{ id, name, on string }
@@ -496,7 +550,7 @@ func (c *Cloud) sharing(w http.ResponseWriter, r *http.Request, user string) boo
 			}
 
 			value = append(value, map[string]any{
-				"id": jail + "!" + g.id, keyName: it[keyName], keyParent: map[string]any{keyDriveID: jail, "driveType": "virtual"},
+				"id": jail + "!" + g.id, keyName: it[keyName], keyParent: map[string]any{keyDriveID: jail, keyDriveType: "virtual"},
 				"remoteItem": remote, "@client.synchronize": g.accepted[user], "@UI.Hidden": g.hidden[user],
 			})
 		}

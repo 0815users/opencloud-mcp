@@ -19,13 +19,13 @@ func (c *Cloud) member(s *space, user string) bool {
 
 // driveJSON is the space as LibreGraph writes a drive; the caller holds c.mu.
 func (s *space) driveJSON() map[string]any {
-	root := map[string]any{"eTag": fmt.Sprintf(`"%d"`, s.etag("/"))}
+	root := map[string]any{keyETag: fmt.Sprintf(`"%d"`, s.etag("/"))}
 	if s.disabled {
 		root["deleted"] = map[string]string{"state": "trashed"}
 	}
 
 	d := map[string]any{
-		"id": s.id, keyName: s.name, "driveType": s.kind, "root": root,
+		"id": s.id, keyName: s.name, keyDriveType: s.kind, "root": root,
 		keyWebURL: "https://cloud.example.com/f/" + url.PathEscape(s.id),
 	}
 

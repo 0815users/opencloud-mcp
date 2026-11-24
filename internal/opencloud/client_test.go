@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/opencloud-eu/opencloud-mcp/internal/opencloud/opencloudtest"
 )
@@ -534,5 +535,80 @@ func TestTheFileOperations(t *testing.T) {
 
 	if err := c.Delete(t.Context(), docs, "/"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleting the top: %v", err)
+	}
+}
+
+// sharedFolder is the fake of cloud with bob beside alice, the folder guides of Docs shared with
+// bob to edit, alice's and bob's clients and the share among bob's spaces.
+func sharedFolder(t *testing.T) (*opencloudtest.Cloud, *Client, *Client, Space) {
+	t.Helper()
+
+	fake, url := cloud(t)
+	fake.Account("bob", "bob-"+token)
+	alice := client(t, url, token)
+
+	docs, err := alice.Space(t.Context(), "Docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	them, err := alice.FindUsers(t.Context(), "bob")
+	if err != nil || len(them) != 1 {
+		t.Fatalf("finding bob: %+v %v", them, err)
+	}
+
+	if _, err := alice.Share(t.Context(), docs, "guides", them, "Can edit", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+
+	cl, err := New(Config{URL: url})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bob, err := cl.AppToken("bob", Secret("bob-"+token))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sp, err := bob.Space(t.Context(), "guides")
+	if err != nil || sp.Type != "mountpoint" {
+		t.Fatalf("the share among bob's spaces: %+v %v", sp, err)
+	}
+
+	return fake, alice, bob, sp
+}
+
+func TestAFileInAFolderSharedWithTheUserIsReadAndWritten(t *testing.T) {
+	_, alice, bob, sp := sharedFolder(t)
+
+	if b, err := bob.Read(t.Context(), sp, "install.md"); err != nil || string(b) != "Install with apt install larkspur-agent." {
+		t.Errorf("reading in the share: %q %v", b, err)
+	}
+
+	if b, err := bob.Head(t.Context(), sp, "install.md", 7); err != nil || string(b) != "Install" {
+		t.Errorf("the head of a file in the share: %q %v", b, err)
+	}
+
+	if err := bob.Write(t.Context(), sp, "notes/draft.md", []byte("Bob's note.")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := bob.Move(t.Context(), sp, "notes/draft.md", "notes/bob.md", false); err != nil {
+		t.Errorf("moving in the share: %v", err)
+	}
+
+	if _, err := bob.Read(t.Context(), sp, "nope.md"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a missing file in the share: %v", err)
+	}
+
+	// the owner sees what bob wrote in the folder
+	docs, err := alice.Space(t.Context(), "Docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if b, err := alice.Read(t.Context(), docs, "guides/notes/bob.md"); err != nil || string(b) != "Bob's note." {
+		t.Errorf("the owner reading bob's note: %q %v", b, err)
 	}
 }
