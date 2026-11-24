@@ -285,7 +285,27 @@ func TestASearchResultOfAnotherSpaceIsDropped(t *testing.T) {
 		"/dav/spaces/" + driveID:                                           "",
 		"/dav/spaces/" + driveID + "/../other/z.md":                        "",
 	} {
-		got, ok := inSpace(href, driveID)
+		got, ok := inSpace(href, Space{ID: driveID})
+		if got != want || ok != (want != "") {
+			t.Errorf("%s: %q %v", href, got, ok)
+		}
+	}
+}
+
+// OpenCloud 9 names a share in a result's href without the $<space> of its id.
+func TestASearchResultOfAShareIsTheShares(t *testing.T) {
+	jail := "a0ca6a90$a0ca6a90"
+	share := Space{ID: jail + "!4c1c3b94:33389a13:c6027324", root: "4c1c3b94$33389a13!6bb72bf6"}
+
+	for href, want := range map[string]string{
+		"/dav/spaces/a0ca6a90%214c1c3b94:33389a13:c6027324/sub/note.md": "sub/note.md",
+		"/dav/spaces/a0ca6a90!4c1c3b94:33389a13:c6027324/top.txt":       "top.txt",
+		"/dav/spaces/" + share.ID + "/top.txt":                          "top.txt",
+		"/dav/spaces/a0ca6a90!4c1c3b94:33389a13:88671484/other.txt":     "",
+		"/dav/spaces/" + jail + "/top.txt":                              "",
+		"/dav/spaces/4c1c3b94$33389a13/share-probe/top.txt":             "",
+	} {
+		got, ok := inSpace(href, share)
 		if got != want || ok != (want != "") {
 			t.Errorf("%s: %q %v", href, got, ok)
 		}
@@ -653,5 +673,52 @@ func TestAFolderSharedWithTheUserIsListedAndLookedUpByPath(t *testing.T) {
 
 	if err := bob.Favorite(t.Context(), sp, "notes/bob.md", true); err != nil {
 		t.Errorf("a favorite in the share: %v", err)
+	}
+}
+
+func TestASearchFindsWhatIsInAFolderSharedWithTheUser(t *testing.T) {
+	_, alice, bob, guides := sharedFolder(t)
+
+	docs, err := alice.Space(t.Context(), "Docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	them, err := alice.FindUsers(t.Context(), "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// a second folder of the same space, shared on its own
+	if err := alice.Write(t.Context(), docs, "releases/notes.json", []byte(`{"version": "1.2"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := alice.Share(t.Context(), docs, "releases", them, "Can view", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+
+	releases, err := bob.Space(t.Context(), "releases")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := bob.Search(t.Context(), nil, `name:"*n*"`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	found := map[string]string{}
+	for _, h := range all {
+		found[h.Space+" "+h.SpaceName] += h.Path + ";"
+	}
+
+	if len(all) != 2 || found[guides.ID+" guides"] != "install.md;" || found[releases.ID+" releases"] != "notes.json;" {
+		t.Errorf("the search of every space: %+v", all)
+	}
+
+	in, err := bob.Search(t.Context(), &guides, `name:"*n*"`, 10)
+	if err != nil || len(in) != 1 || in[0].Space != guides.ID || in[0].Path != "install.md" || in[0].ID == "" {
+		t.Errorf("the search of the share: %+v %v", in, err)
 	}
 }

@@ -879,6 +879,41 @@ func TestLiveAFolderSharedWithThePeerIsWorkedIn(t *testing.T) {
 	}
 }
 
+func TestLiveASearchFindsWhatIsInAFolderSharedWithThePeer(t *testing.T) {
+	_, _, dir, other, share := liveShare(t)
+
+	name := "found-" + dir + ".md"
+	if err := other.Write(t.Context(), share, "notes/"+name, []byte("Found in the share.")); err != nil {
+		t.Fatal(err)
+	}
+
+	query := `name:"*` + name + `*"`
+
+	var all []Hit
+
+	// the index is filled in the background
+	deadline := time.Now().Add(30 * time.Second)
+	for len(all) == 0 && time.Now().Before(deadline) {
+		var err error
+		if all, err = other.Search(t.Context(), nil, query, 5); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(all) == 0 {
+			time.Sleep(time.Second)
+		}
+	}
+
+	if len(all) != 1 || all[0].Space != share.ID || all[0].SpaceName != share.Name || all[0].Path != "notes/"+name {
+		t.Errorf("the search of every space: %+v", all)
+	}
+
+	in, err := other.Search(t.Context(), &share, query, 5)
+	if err != nil || len(in) != 1 || in[0].Space != share.ID || in[0].Path != "notes/"+name {
+		t.Errorf("the search of the share: %+v %v", in, err)
+	}
+}
+
 func TestLiveAProjectSpaceIsMadeSharedDisabledAndDeleted(t *testing.T) {
 	c, cloud, _ := live(t)
 	other := peer(t, cloud)

@@ -52,7 +52,13 @@ func (c *Client) Search(ctx context.Context, sp *Space, query string, limit int)
 	fmt.Fprintf(&body, `</oc:pattern><oc:limit>%d</oc:limit></oc:search></oc:search-files>`, limit)
 
 	where, at := "every space", c.base+"/dav/spaces/"
-	if sp != nil {
+
+	switch {
+	// OpenCloud 9 finds nothing under a share's id, under its folder's the hits of every share of
+	// the folder's space, which hit sorts out
+	case sp != nil && sp.root != "":
+		where, at = "the space "+sp.Name, c.base+"/dav/spaces/"+url.PathEscape(sp.root)
+	case sp != nil:
 		where, at = "the space "+sp.Name, c.spaceURL(*sp)
 	}
 
@@ -110,7 +116,7 @@ func hit(r response, spaces []Space) (Hit, bool) {
 	var h Hit
 
 	for _, sp := range spaces {
-		if p, ok := inSpace(r.Href, sp.ID); ok {
+		if p, ok := inSpace(r.Href, sp); ok {
 			h = Hit{Space: sp.ID, SpaceName: sp.Name, Path: p}
 
 			break
@@ -198,7 +204,7 @@ type response struct {
 
 // inSpace is the path in the space of a result's href, /dav/spaces/<space id>/<path>; a result
 // of any other space is not the space's.
-func inSpace(href, spaceID string) (string, bool) {
+func inSpace(href string, sp Space) (string, bool) {
 	u, err := url.Parse(href)
 	if err != nil {
 		return "", false
@@ -210,13 +216,26 @@ func inSpace(href, spaceID string) (string, bool) {
 	}
 
 	id, p, _ := strings.Cut(rest, "/")
-	if storage(id) != storage(spaceID) {
+	if !sameSpace(id, sp) {
 		return "", false
 	}
 
 	p, err = Clean(p)
 
 	return p, err == nil && p != ""
+}
+
+// sameSpace reports whether the space id of a result's href is the space's. OpenCloud 9 names a
+// share <storage>!<share> there, without the $<space> of its id, <storage>$<space>!<share>.
+func sameSpace(id string, sp Space) bool {
+	if sp.root == "" {
+		return storage(id) == storage(sp.ID)
+	}
+
+	provider, _, _ := strings.Cut(sp.ID, "$")
+	_, share, _ := strings.Cut(sp.ID, "!")
+
+	return id == sp.ID || id == provider+"!"+share
 }
 
 // storage is a space id without the node it may name, <storage>$<space>.

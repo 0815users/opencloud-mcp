@@ -238,7 +238,18 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == methodReport && r.URL.Path == "/dav/spaces/" {
-		c.search(w, r, mine)
+		scopes := make([]scope, 0, len(mine))
+		for _, s := range mine {
+			scopes = append(scopes, s.scope())
+		}
+
+		c.mu.Lock()
+		for _, m := range c.mounts(user) {
+			scopes = append(scopes, m.scope())
+		}
+		c.mu.Unlock()
+
+		c.search(w, r, scopes)
 
 		return
 	}
@@ -261,8 +272,9 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // mounted answers WebDAV in a folder shared with the user, under its id in the Shares space or
-// under the folder's own id, as the owner's space would answer it. False when the path is in no
-// such folder.
+// under the folder's own id, as the owner's space would answer it; as OpenCloud 9 does, a search
+// finds nothing under a mountpoint, and under a folder's own id what every folder of its space
+// shared with the user holds. False when the path is in no such folder.
 func (c *Cloud) mounted(w http.ResponseWriter, r *http.Request, user string, mine []*space) bool {
 	c.mu.Lock()
 	mounts := c.mounts(user)
@@ -271,8 +283,22 @@ func (c *Cloud) mounted(w http.ResponseWriter, r *http.Request, user string, min
 	for _, m := range mounts {
 		for _, prefix := range []string{"/dav/spaces/" + m.id(), "/dav/spaces/" + m.g.item} {
 			rest, ok := strings.CutPrefix(r.URL.Path, prefix)
-			if !ok || (rest != "" && !strings.HasPrefix(rest, "/")) || r.Method == methodReport {
+			if !ok || (rest != "" && !strings.HasPrefix(rest, "/")) {
 				continue
+			}
+
+			if r.Method == methodReport {
+				var scopes []scope
+
+				for _, other := range mounts {
+					if prefix == "/dav/spaces/"+m.g.item && other.s == m.s {
+						scopes = append(scopes, other.scope())
+					}
+				}
+
+				c.search(w, r, scopes)
+
+				return true
 			}
 
 			// the owner's space answers the request as one of its own
@@ -299,7 +325,7 @@ func (c *Cloud) mounted(w http.ResponseWriter, r *http.Request, user string, min
 func (c *Cloud) serveDAV(w http.ResponseWriter, r *http.Request, user string, mine []*space, s *space, p string) {
 	switch r.Method {
 	case methodReport:
-		c.search(w, r, []*space{s})
+		c.search(w, r, []scope{s.scope()})
 	case methodPropfind:
 		c.propfind(w, r, s, p)
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -798,11 +824,27 @@ var (
 	contentPattern = regexp.MustCompile(`content:"([^"]*)"`)
 )
 
-// search answers a search-files REPORT in the spaces: a file matches when its name holds the name
+// scope is a tree a search walks: the folder dir of the space s, whose hits are under href.
+type scope struct {
+	s         *space
+	dir, href string
+}
+
+func (s *space) scope() scope { return scope{s: s, dir: "/", href: "/dav/spaces/" + s.id} }
+
+// scope is the mount's tree; OpenCloud 9 names a share in a hit without the $<space> of the
+// Shares space's id.
+func (m mount) scope() scope {
+	provider, _, _ := strings.Cut(jail, "$")
+
+	return scope{s: m.s, dir: m.p, href: "/dav/spaces/" + provider + "!" + m.g.id}
+}
+
+// search answers a search-files REPORT in the scopes: a file matches when its name holds the name
 // term or its text the content term, in any case; with is:favorite only a favorite does, and every
 // favorite when there is no other term. A query that ends on an operator or leaves a
 // parenthesis open is refused, in OpenCloud's words.
-func (c *Cloud) search(w http.ResponseWriter, r *http.Request, spaces []*space) {
+func (c *Cloud) search(w http.ResponseWriter, r *http.Request, scopes []scope) {
 	var rep struct {
 		Search struct {
 			Pattern string `xml:"pattern"`
@@ -849,16 +891,16 @@ func (c *Cloud) search(w http.ResponseWriter, r *http.Request, spaces []*space) 
 
 	m.out.WriteString(`<?xml version="1.0" encoding="UTF-8"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">`)
 
-	for _, s := range spaces {
+	for _, sc := range scopes {
 		walk := func(p string, info fs.FileInfo, err error) error {
 			if err != nil || info.IsDir() {
 				return err
 			}
 
-			return m.match(r.Context(), s, p, info)
+			return m.match(r.Context(), sc, p, info)
 		}
 
-		if err := walkFS(r.Context(), s.fs, "/", walk); err != nil {
+		if err := walkFS(r.Context(), sc.s.fs, sc.dir, walk); err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 
 			return
@@ -881,10 +923,12 @@ type matcher struct {
 	out           strings.Builder
 }
 
-func (m *matcher) match(ctx context.Context, s *space, p string, info fs.FileInfo) error {
+func (m *matcher) match(ctx context.Context, sc scope, p string, info fs.FileInfo) error {
 	if m.limit > 0 && m.found >= m.limit {
 		return nil
 	}
+
+	s := sc.s
 
 	text, err := readAll(ctx, s.fs, p)
 	if err != nil {
@@ -901,7 +945,7 @@ func (m *matcher) match(ctx context.Context, s *space, p string, info fs.FileInf
 	}
 
 	m.found++
-	href := (&url.URL{Path: "/dav/spaces/" + s.id + p}).EscapedPath()
+	href := (&url.URL{Path: sc.href + strings.TrimPrefix(p, strings.TrimSuffix(sc.dir, "/"))}).EscapedPath()
 	highlights := ""
 
 	if byText {
