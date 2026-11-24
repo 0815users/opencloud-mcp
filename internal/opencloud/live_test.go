@@ -889,6 +889,19 @@ func TestLiveAFolderSharedWithThePeerIsWorkedIn(t *testing.T) {
 			t.Errorf("a favorite (%v) in the share: %v", on, err)
 		}
 	}
+
+	them, err := other.Me(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if perms, err := other.Permissions(t.Context(), share, ""); err != nil || !slices.ContainsFunc(perms.Grants, func(g Grant) bool { return g.To != nil && g.To.ID == them.ID }) {
+		t.Errorf("the permissions of the share: %+v %v", perms, err)
+	}
+
+	if perms, err := other.Permissions(t.Context(), share, "notes/peer.md"); err != nil || len(perms.Roles) == 0 {
+		t.Errorf("the permissions of a file in the share: %+v %v", perms, err)
+	}
 }
 
 func TestLiveASearchFindsWhatIsInAFolderSharedWithThePeer(t *testing.T) {

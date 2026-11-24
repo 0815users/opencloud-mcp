@@ -772,3 +772,16 @@ func TestASearchFindsWhatIsInAFolderSharedWithTheUser(t *testing.T) {
 		t.Errorf("the search of the share: %+v %v", in, err)
 	}
 }
+
+func TestThePermissionsInAFolderSharedWithTheUserAreTheOwners(t *testing.T) {
+	_, _, bob, sp := sharedFolder(t)
+
+	top, err := bob.Permissions(t.Context(), sp, "")
+	if err != nil || !slices.ContainsFunc(top.Grants, func(g Grant) bool { return g.To != nil && g.To.ID == "user-bob" && g.Role == "Can edit" }) {
+		t.Errorf("the permissions of the share: %+v %v", top, err)
+	}
+
+	if file, err := bob.Permissions(t.Context(), sp, "install.md"); err != nil || len(file.Roles) == 0 {
+		t.Errorf("the permissions of a file in the share: %+v %v", file, err)
+	}
+}

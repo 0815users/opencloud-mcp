@@ -285,16 +285,21 @@ func (c *Client) RemovePermission(ctx context.Context, sp Space, p, id string) e
 
 // permissions is the LibreGraph address whose permissions are those of the file or folder p of
 // the space, /v1beta1/drives/{id}/items/{id}, or of the space itself, /v1beta1/drives/{id}/root,
-// and the clean path.
+// and the clean path. In a share it is the shared folder's own space and the folder for the top:
+// OpenCloud 9 answers the share's id with 404 for an item and 400 for its root.
 func (c *Client) permissions(ctx context.Context, sp Space, p string) (string, string, error) {
 	p, err := Clean(p)
 	if err != nil {
 		return "", "", err
 	}
 
-	drive := c.base + "/graph/v1beta1/drives/" + url.PathEscape(sp.ID)
+	drive, top := c.base+"/graph/v1beta1/drives/"+url.PathEscape(sp.ID), "/root"
+	if sp.root != "" {
+		drive, top = c.base+"/graph/v1beta1/drives/"+url.PathEscape(storage(sp.root)), "/items/"+url.PathEscape(sp.root)
+	}
+
 	if p == "" {
-		return drive + "/root", "", nil
+		return drive + top, "", nil
 	}
 
 	it, err := c.item(ctx, sp, p, "")

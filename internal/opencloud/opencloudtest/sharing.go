@@ -254,14 +254,22 @@ func (c *Cloud) permissions(w http.ResponseWriter, r *http.Request, user string,
 		return true
 	}
 
-	i := slices.IndexFunc(spaces, func(s *space) bool { return s.id == drive })
+	// a folder shared with the user has its permissions in the owner's space
+	c.mu.Lock()
+	all := slices.Clip(spaces)
+	for _, m := range c.mounts(user) {
+		all = append(all, m.s)
+	}
+	c.mu.Unlock()
+
+	i := slices.IndexFunc(all, func(s *space) bool { return s.id == drive })
 	if i < 0 {
 		graphError(w, http.StatusNotFound, "drive not found")
 
 		return true
 	}
 
-	s := spaces[i]
+	s := all[i]
 
 	var p, op string
 
@@ -283,8 +291,12 @@ func (c *Cloud) permissions(w http.ResponseWriter, r *http.Request, user string,
 		return false
 	}
 
+	c.mu.Lock()
+	reached := slices.Contains(spaces, s) || c.below(user, s, p)
+	c.mu.Unlock()
+
 	info, err := s.fs.Stat(r.Context(), p)
-	if err != nil {
+	if err != nil || !reached {
 		graphError(w, http.StatusNotFound, "item not found")
 
 		return true
