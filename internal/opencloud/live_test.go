@@ -850,6 +850,11 @@ func TestLiveAFolderSharedWithThePeerIsWorkedIn(t *testing.T) {
 		t.Errorf("the owner reading the peer's note: %q %v", b, err)
 	}
 
+	// the etag of the share moves with what is in its folder
+	if again, err := other.Space(t.Context(), share.ID); err != nil || share.ETag == "" || again.ETag == "" || again.ETag == share.ETag {
+		t.Errorf("the etag of the share: %q, before %q, %v", again.ETag, share.ETag, err)
+	}
+
 	if err := other.MakeFolder(t.Context(), share, "notes/later"); err != nil {
 		t.Errorf("making a folder in the share: %v", err)
 	}

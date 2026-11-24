@@ -162,8 +162,9 @@ func (c *Client) Spaces(ctx context.Context) ([]Space, error) {
 		}
 
 		if sp.Type == mountpoint {
+			// OpenCloud gives a mountpoint's root no etag, only the shared folder it holds
 			remote := root.GetRemoteItem()
-			sp.root, sp.rootPath = remote.GetId(), remote.GetPath()
+			sp.root, sp.rootPath, sp.ETag = remote.GetId(), remote.GetPath(), remote.GetETag()
 		}
 
 		spaces = append(spaces, sp)

@@ -785,3 +785,25 @@ func TestThePermissionsInAFolderSharedWithTheUserAreTheOwners(t *testing.T) {
 		t.Errorf("the permissions of a file in the share: %+v %v", file, err)
 	}
 }
+
+// The etag of a share moves with what is in its folder, as a space's moves with what is in it.
+func TestTheETagOfAFolderSharedWithTheUserMoves(t *testing.T) {
+	_, alice, bob, sp := sharedFolder(t)
+
+	if sp.ETag == "" {
+		t.Fatalf("the share has no etag: %+v", sp)
+	}
+
+	docs, err := alice.Space(t.Context(), "Docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := alice.Write(t.Context(), docs, "guides/new.md", []byte("New.")); err != nil {
+		t.Fatal(err)
+	}
+
+	if again, err := bob.Space(t.Context(), sp.ID); err != nil || again.ETag == "" || again.ETag == sp.ETag {
+		t.Errorf("the etag after a write in the folder: %q, before %q, %v", again.ETag, sp.ETag, err)
+	}
+}
