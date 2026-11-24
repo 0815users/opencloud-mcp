@@ -907,6 +907,20 @@ func TestLiveAFolderSharedWithThePeerIsWorkedIn(t *testing.T) {
 	if perms, err := other.Permissions(t.Context(), share, "notes/peer.md"); err != nil || len(perms.Roles) == 0 {
 		t.Errorf("the permissions of a file in the share: %+v %v", perms, err)
 	}
+
+	// what the peer deletes in the share goes to the owner's trash
+	if err := other.Delete(t.Context(), share, "notes/peer.md"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := other.Trash(t.Context(), share); !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), "goes to the trash of its owner") {
+		t.Errorf("the trash of the share: %v", err)
+	}
+
+	mine, err := c.Trash(t.Context(), personal)
+	if err != nil || !slices.ContainsFunc(mine, func(d Deleted) bool { return d.Path == dir+"/notes/peer.md" }) {
+		t.Errorf("the owner's trash: %+v %v", mine, err)
+	}
 }
 
 func TestLiveASearchFindsWhatIsInAFolderSharedWithThePeer(t *testing.T) {

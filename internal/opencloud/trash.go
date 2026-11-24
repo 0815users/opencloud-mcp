@@ -30,6 +30,10 @@ type Deleted struct {
 // Trash is what was deleted in the space, newest first, by a WebDAV PROPFIND of
 // /dav/spaces/trash-bin/<space id>.
 func (c *Client) Trash(ctx context.Context, sp Space) ([]Deleted, error) {
+	if err := c.noTrash(sp); err != nil {
+		return nil, err
+	}
+
 	body := `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>` +
 		`<oc:trashbin-original-location/><oc:trashbin-delete-timestamp/><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>`
 
@@ -144,6 +148,10 @@ func (c *Client) Restore(ctx context.Context, sp Space, key, to string) (string,
 // Purge deletes the item of the key from the trash of the space for good, by WebDAV DELETE; one
 // that is gone already is done.
 func (c *Client) Purge(ctx context.Context, sp Space, key string) error {
+	if err := c.noTrash(sp); err != nil {
+		return err
+	}
+
 	key = strings.TrimSpace(key)
 	if key == "" || strings.ContainsAny(key, "/\\") {
 		return fail(ErrNotFound, "%q is no key of the trash", key)
@@ -168,6 +176,10 @@ func (c *Client) Purge(ctx context.Context, sp Space, key string) error {
 // EmptyTrash deletes everything in the trash of the space for good, by WebDAV DELETE of the trash;
 // only for a user whose role in the space may delete from the trash.
 func (c *Client) EmptyTrash(ctx context.Context, sp Space) error {
+	if err := c.noTrash(sp); err != nil {
+		return err
+	}
+
 	top, err := c.Item(ctx, sp, "")
 	if err != nil {
 		return err
@@ -208,6 +220,16 @@ func (c *Client) deleted(ctx context.Context, sp Space, key string) (Deleted, er
 	}
 
 	return Deleted{}, fail(ErrNotFound, "%q is not in the trash of the space %s", key, sp.Name)
+}
+
+// noTrash refuses the trash of a share: what is deleted in it goes to the trash of its owner, and
+// OpenCloud 9 answers the trash of a share with 500 or 404.
+func (c *Client) noTrash(sp Space) error {
+	if sp.root == "" {
+		return nil
+	}
+
+	return fail(ErrDenied, "%s has no trash in the share %s; what is deleted in it goes to the trash of its owner", c.who, sp.Name)
 }
 
 func (c *Client) trashURL(sp Space) string {

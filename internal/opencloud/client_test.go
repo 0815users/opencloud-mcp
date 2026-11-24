@@ -807,3 +807,25 @@ func TestTheETagOfAFolderSharedWithTheUserMoves(t *testing.T) {
 		t.Errorf("the etag after a write in the folder: %q, before %q, %v", again.ETag, sp.ETag, err)
 	}
 }
+
+func TestAFolderSharedWithTheUserHasNoTrashOfTheUsers(t *testing.T) {
+	_, _, bob, sp := sharedFolder(t)
+
+	const want = "bob has no trash in the share guides; what is deleted in it goes to the trash of its owner"
+
+	if _, err := bob.Trash(t.Context(), sp); !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), want) {
+		t.Errorf("the trash of the share: %v", err)
+	}
+
+	if _, err := bob.Restore(t.Context(), sp, "key", ""); !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), want) {
+		t.Errorf("a restore in the share: %v", err)
+	}
+
+	if err := bob.Purge(t.Context(), sp, "key"); !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), want) {
+		t.Errorf("a purge in the share: %v", err)
+	}
+
+	if err := bob.EmptyTrash(t.Context(), sp); !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), want) {
+		t.Errorf("emptying the trash of the share: %v", err)
+	}
+}
