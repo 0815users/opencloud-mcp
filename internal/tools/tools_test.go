@@ -574,6 +574,46 @@ func TestAFileIsSharedLinkedAcceptedAndUnshared(t *testing.T) {
 	}
 }
 
+// What search, get_item and the others name of a folder shared with the user works on in the share.
+func TestAFolderSharedWithTheUserIsSearchedReadAndLookedUp(t *testing.T) {
+	alice, bob, _ := connectBoth(t)
+
+	if out, isErr := call(t, alice, "share_item", map[string]any{"space": "Docs", "path": "guides", "recipients": []string{"bob"}, "role": "Can edit"}); isErr {
+		t.Fatalf("share_item %q", out)
+	}
+
+	if out, isErr := call(t, bob, "search", map[string]any{"query": "larkspur"}); isErr || out != "guides: install.md: <mark>larkspur</mark>\n" {
+		t.Errorf("search %q", out)
+	}
+
+	if out, isErr := call(t, bob, "search", map[string]any{"space": "guides", "query": "larkspur"}); isErr || !strings.HasPrefix(out, "install.md: <mark>larkspur</mark>") {
+		t.Errorf("search in the share %q", out)
+	}
+
+	if out, isErr := call(t, bob, "read_file", map[string]any{"space": "guides", "path": "install.md"}); isErr || out != "Install with apt install larkspur-agent." {
+		t.Errorf("read_file %q", out)
+	}
+
+	if out, isErr := call(t, bob, "write_file", map[string]any{"space": "guides", "path": "notes/bob.md", "content": "Bob's note."}); isErr {
+		t.Errorf("write_file %q", out)
+	}
+
+	if out, isErr := call(t, bob, "list_folder", map[string]any{"space": "guides", "path": "notes"}); isErr || !strings.Contains(out, "notes/bob.md") {
+		t.Errorf("list_folder %q", out)
+	}
+
+	out, isErr := call(t, bob, "get_item", map[string]any{"space": "guides", "path": "install.md"})
+	if isErr || !strings.HasPrefix(out, "install.md in guides, id storage$docs!") {
+		t.Fatalf("get_item %q", out)
+	}
+
+	id := regexp.MustCompile(`id (\S+)`).FindStringSubmatch(out)[1]
+
+	if out, isErr := call(t, bob, "get_item", map[string]any{"id": id}); isErr || !strings.HasPrefix(out, "install.md in guides, id "+id) {
+		t.Errorf("get_item by id %q", out)
+	}
+}
+
 func TestAProjectSpaceIsMadeSharedDisabledAndDeleted(t *testing.T) {
 	alice, bob, _ := connectBoth(t)
 

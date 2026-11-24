@@ -124,16 +124,45 @@ func described(it libregraph.DriveItem, spaces []Space) Item {
 		out.Space, _, _ = strings.Cut(out.ID, "!")
 	}
 
-	if i := slices.IndexFunc(spaces, func(s Space) bool { return s.ID == out.Space }); i >= 0 {
-		out.SpaceName = spaces[i].Name
-	}
-
 	// the top of a space is named "."
 	if ref.Path != nil && it.Root == nil {
 		out.Path = strings.TrimPrefix(path.Join(ref.GetPath(), it.GetName()), "/")
 	}
 
+	if i := slices.IndexFunc(spaces, func(s Space) bool { return s.ID == out.Space }); i >= 0 {
+		out.SpaceName = spaces[i].Name
+	} else if sp, p, ok := sharedIn(spaces, out.Space, out.Path); ok {
+		// OpenCloud names the owner's space and path of an item in a share
+		out.Space, out.SpaceName, out.Path = sp.ID, sp.Name, p
+	}
+
 	return out
+}
+
+// sharedIn is the share among the spaces whose folder holds the path p of the space id, the
+// innermost one, and p in that share.
+func sharedIn(spaces []Space, id, p string) (Space, string, bool) {
+	var (
+		in    Space
+		inner string
+		found bool
+	)
+
+	for _, s := range spaces {
+		top := strings.Trim(s.rootPath, "/")
+		if s.root == "" || top == "" || storage(s.root) != id {
+			continue
+		}
+
+		rest, ok := strings.CutPrefix(p, top)
+		if !ok || (rest != "" && !strings.HasPrefix(rest, "/")) || (found && len(top) <= len(strings.Trim(in.rootPath, "/"))) {
+			continue
+		}
+
+		in, inner, found = s, strings.TrimPrefix(rest, "/"), true
+	}
+
+	return in, inner, found
 }
 
 // MakeFolder creates the folder p in the space with the folders above it, by WebDAV MKCOL; a

@@ -864,8 +864,20 @@ func TestLiveAFolderSharedWithThePeerIsWorkedIn(t *testing.T) {
 	}
 
 	it, err := other.Item(t.Context(), share, "notes/peer.md")
-	if err != nil || it.ID == "" || it.Folder || it.MIMEType != "text/markdown" {
+	if err != nil || it.ID == "" || it.Folder || it.MIMEType != "text/markdown" || it.Space != share.ID || it.SpaceName != share.Name || it.Path != "notes/peer.md" {
 		t.Errorf("an item in the share: %+v %v", it, err)
+	}
+
+	if byID, err := other.ItemByID(t.Context(), it.ID); err != nil || byID.Space != share.ID || byID.Path != "notes/peer.md" {
+		t.Errorf("an item in the share by its id: %+v %v", byID, err)
+	}
+
+	if top, err := other.Item(t.Context(), share, ""); err != nil || top.Space != share.ID || top.Path != "" || !top.Folder {
+		t.Errorf("the top of the share: %+v %v", top, err)
+	}
+
+	if mine, err := c.ItemByID(t.Context(), it.ID); err != nil || mine.Space != personal.ID || mine.Path != dir+"/notes/peer.md" {
+		t.Errorf("the owner's item by its id: %+v %v", mine, err)
 	}
 
 	if _, err := other.Item(t.Context(), share, "nope.md"); !errors.Is(err, ErrNotFound) {

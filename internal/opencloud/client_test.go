@@ -676,6 +676,56 @@ func TestAFolderSharedWithTheUserIsListedAndLookedUpByPath(t *testing.T) {
 	}
 }
 
+func TestAnItemInAFolderSharedWithTheUserIsTheShares(t *testing.T) {
+	_, alice, bob, sp := sharedFolder(t)
+
+	if err := bob.Write(t.Context(), sp, "deep/bob.md", []byte("Bob's note.")); err != nil {
+		t.Fatal(err)
+	}
+
+	it, err := bob.Item(t.Context(), sp, "deep/bob.md")
+	if err != nil || it.Space != sp.ID || it.SpaceName != "guides" || it.Path != "deep/bob.md" {
+		t.Errorf("an item in the share by its path: %+v %v", it, err)
+	}
+
+	if top, err := bob.Item(t.Context(), sp, ""); err != nil || top.Space != sp.ID || top.Path != "" || !top.Folder {
+		t.Errorf("the top of the share: %+v %v", top, err)
+	}
+
+	if byID, err := bob.ItemByID(t.Context(), it.ID); err != nil || byID.Space != sp.ID || byID.SpaceName != "guides" || byID.Path != "deep/bob.md" {
+		t.Errorf("an item in the share by its id: %+v %v", byID, err)
+	}
+
+	// a folder inside the share, shared on its own, is the closer share of what it holds
+	docs, err := alice.Space(t.Context(), "Docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	them, err := alice.FindUsers(t.Context(), "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := alice.Share(t.Context(), docs, "guides/deep", them, "Can view", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+
+	deep, err := bob.Space(t.Context(), "deep")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if byID, err := bob.ItemByID(t.Context(), it.ID); err != nil || byID.Space != deep.ID || byID.Path != "bob.md" {
+		t.Errorf("an item of two shares by its id: %+v %v", byID, err)
+	}
+
+	// the owner still has it in her own space
+	if mine, err := alice.ItemByID(t.Context(), it.ID); err != nil || mine.Space != docs.ID || mine.Path != "guides/deep/bob.md" {
+		t.Errorf("the owner's item by its id: %+v %v", mine, err)
+	}
+}
+
 func TestASearchFindsWhatIsInAFolderSharedWithTheUser(t *testing.T) {
 	_, alice, bob, guides := sharedFolder(t)
 

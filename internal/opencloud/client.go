@@ -61,8 +61,9 @@ type Space struct {
 	// Disabled is a project space its manager disabled, see DisableSpace.
 	Disabled bool `json:"disabled,omitempty"`
 
-	// root is the id of the shared folder of a share in the Shares space, a mountpoint
-	root string
+	// root is the id of the shared folder of a share in the Shares space, a mountpoint, rootPath
+	// its path in its own space
+	root, rootPath string
 }
 
 // Entry is a file or folder of a space.
@@ -162,7 +163,7 @@ func (c *Client) Spaces(ctx context.Context) ([]Space, error) {
 
 		if sp.Type == mountpoint {
 			remote := root.GetRemoteItem()
-			sp.root = remote.GetId()
+			sp.root, sp.rootPath = remote.GetId(), remote.GetPath()
 		}
 
 		spaces = append(spaces, sp)
