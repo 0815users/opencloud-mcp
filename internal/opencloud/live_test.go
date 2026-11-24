@@ -795,8 +795,9 @@ func liveShare(t *testing.T) (*Client, Space, string, *Client, Space) {
 		t.Fatal(err)
 	}
 
-	// OpenCloud accepts a share by default; one that is not shows up once accepted
-	if r, err := other.Accept(t.Context(), dir); err != nil || !r.Accepted {
+	// OpenCloud accepts a share by default, a moment before sharedWithMe tells so and refuses to
+	// accept it again; one that is not shows up once accepted
+	if r, err := other.Accept(t.Context(), dir); !errors.Is(err, ErrExists) && (err != nil || !r.Accepted) {
 		t.Fatalf("accepting %+v %v", r, err)
 	}
 
@@ -805,7 +806,7 @@ func liveShare(t *testing.T) (*Client, Space, string, *Client, Space) {
 	deadline := time.Now().Add(30 * time.Second)
 	for share.ID == "" && time.Now().Before(deadline) {
 		if spaces, err := other.Spaces(t.Context()); err == nil {
-			if i := slices.IndexFunc(spaces, func(s Space) bool { return s.Type == "mountpoint" && s.Name == dir }); i >= 0 {
+			if i := slices.IndexFunc(spaces, func(s Space) bool { return s.Type == mountpoint && s.Name == dir }); i >= 0 {
 				share = spaces[i]
 			}
 		}
@@ -847,6 +848,34 @@ func TestLiveAFolderSharedWithThePeerIsWorkedIn(t *testing.T) {
 
 	if b, err := c.Read(t.Context(), personal, dir+"/notes/peer.md"); err != nil || string(b) != "The peer's note." {
 		t.Errorf("the owner reading the peer's note: %q %v", b, err)
+	}
+
+	if err := other.MakeFolder(t.Context(), share, "notes/later"); err != nil {
+		t.Errorf("making a folder in the share: %v", err)
+	}
+
+	if top, err := other.List(t.Context(), share, ""); err != nil || !slices.ContainsFunc(top, func(e Entry) bool { return e.Path == "notes" && e.Folder }) {
+		t.Errorf("the top of the share: %+v %v", top, err)
+	}
+
+	notes, err := other.List(t.Context(), share, "notes")
+	if err != nil || len(notes) != 2 || !slices.ContainsFunc(notes, func(e Entry) bool { return e.Path == "notes/peer.md" && !e.Folder }) {
+		t.Errorf("a folder in the share: %+v %v", notes, err)
+	}
+
+	it, err := other.Item(t.Context(), share, "notes/peer.md")
+	if err != nil || it.ID == "" || it.Folder || it.MIMEType != "text/markdown" {
+		t.Errorf("an item in the share: %+v %v", it, err)
+	}
+
+	if _, err := other.Item(t.Context(), share, "nope.md"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a missing item in the share: %v", err)
+	}
+
+	for _, on := range []bool{true, false} {
+		if err := other.Favorite(t.Context(), share, "notes/peer.md", on); err != nil {
+			t.Errorf("a favorite (%v) in the share: %v", on, err)
+		}
 	}
 }
 

@@ -208,19 +208,19 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/graph/v1.0/drives/"); ok && r.Method == http.MethodGet {
-		c.lookup(w, r, mine, rest)
+		c.lookup(w, r, user, mine, rest)
 
 		return
 	}
 
 	if id, ok := strings.CutPrefix(r.URL.Path, "/graph/v1.0/me/drive/items/"); ok && r.Method == http.MethodPost {
-		c.follow(w, r, mine, strings.TrimSuffix(id, "/follow"), true)
+		c.follow(w, r, user, mine, strings.TrimSuffix(id, "/follow"), true)
 
 		return
 	}
 
 	if id, ok := strings.CutPrefix(r.URL.Path, "/graph/v1.0/me/drive/following/"); ok && r.Method == http.MethodDelete {
-		c.follow(w, r, mine, id, false)
+		c.follow(w, r, user, mine, id, false)
 
 		return
 	}
@@ -534,22 +534,22 @@ func (c *Cloud) drives(w http.ResponseWriter, user string, spaces []*space) {
 	writeJSON(w, http.StatusOK, map[string]any{keyValue: drives})
 }
 
-// follow marks the item id of the spaces as a favorite, or unmarks it, as OpenCloud 9.0.0 does: an
-// unfollow of what is no favorite fails with 500.
-func (c *Cloud) follow(w http.ResponseWriter, r *http.Request, spaces []*space, id string, on bool) {
+// follow marks the item id of the spaces or of a folder shared with the user as a favorite, or
+// unmarks it, as OpenCloud 9.0.0 does: an unfollow of what is no favorite fails with 500.
+func (c *Cloud) follow(w http.ResponseWriter, r *http.Request, user string, spaces []*space, id string, on bool) {
 	known := false
 
-	for _, s := range spaces {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for _, s := range c.spaces {
 		sid, h, ok := strings.Cut(id, "!")
-		if p := unhex(h); ok && sid == s.id && p != "" {
+		if p := unhex(h); ok && sid == s.id && p != "" && (slices.Contains(spaces, s) || c.below(user, s, p)) {
 			if _, err := s.fs.Stat(r.Context(), p); err == nil {
 				known = true
 			}
 		}
 	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	switch {
 	case !known:
@@ -571,9 +571,25 @@ func (c *Cloud) follow(w http.ResponseWriter, r *http.Request, spaces []*space, 
 
 // lookup answers LibreGraph's GET of an item, by its path or id, and of the children of a folder;
 // rest is the escaped path below /drives/. The children of a file are a 500, as in OpenCloud
-// 9.0.0.
-func (c *Cloud) lookup(w http.ResponseWriter, r *http.Request, spaces []*space, rest string) {
+// 9.0.0. In a folder shared with the user, the owner's space answers, by its own id or the
+// folder's; a path below the folder's id in the Shares space is a 404, as in OpenCloud 9.
+func (c *Cloud) lookup(w http.ResponseWriter, r *http.Request, user string, mine []*space, rest string) {
+	spaces := slices.Clip(mine)
+
+	c.mu.Lock()
+	for _, m := range c.mounts(user) {
+		spaces = append(spaces, m.s)
+	}
+	c.mu.Unlock()
+
 	s, p, children, ok := located(spaces, rest)
+
+	if ok && !slices.Contains(mine, s) {
+		c.mu.Lock()
+		ok = c.below(user, s, p)
+		c.mu.Unlock()
+	}
+
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 
@@ -677,6 +693,13 @@ func located(spaces []*space, rest string) (*space, string, bool, bool) {
 	}
 
 	id, err := url.PathUnescape(drive)
+
+	// a drive of the id of a folder looks its paths up below the folder
+	id, node, _ := strings.Cut(id, "!")
+	if node != "" && !strings.HasPrefix(rest, drive+"/items/") {
+		p = path.Join(unhex(node), p)
+	}
+
 	i := slices.IndexFunc(spaces, func(s *space) bool { return s.id == id })
 
 	if err != nil || i < 0 || p == "" || (owner != "" && owner != id) {

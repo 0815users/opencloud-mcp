@@ -23,9 +23,11 @@ func (c *Client) List(ctx context.Context, sp Space, dir string) ([]Entry, error
 		return nil, err
 	}
 
-	at := c.drive(sp) + "/items/" + url.PathEscape(sp.ID) + "/children"
+	drive, top := c.tree(sp)
+
+	at := drive + "/items/" + url.PathEscape(top) + "/children"
 	if dir != "" {
-		at = c.drive(sp) + "/root:/" + lookup(dir) + ":/children"
+		at = drive + "/root:/" + lookup(dir) + ":/children"
 	}
 
 	var page struct {
@@ -72,9 +74,11 @@ func (c *Client) item(ctx context.Context, sp Space, p, query string) (libregrap
 		return libregraph.DriveItem{}, err
 	}
 
-	at := c.drive(sp) + "/items/" + url.PathEscape(sp.ID)
+	drive, top := c.tree(sp)
+
+	at := drive + "/items/" + url.PathEscape(top)
 	if p != "" {
-		at = c.drive(sp) + "/root:/" + lookup(p)
+		at = drive + "/root:/" + lookup(p)
 	}
 
 	if query != "" {
@@ -102,6 +106,16 @@ func (c *Client) item(ctx context.Context, sp Space, p, query string) (libregrap
 // drive is the address of the space in LibreGraph.
 func (c *Client) drive(sp Space) string {
 	return c.base + "/graph/v1.0/drives/" + url.PathEscape(sp.ID)
+}
+
+// tree is the address in LibreGraph that the path lookup of the space starts from, and the id of
+// its top; a share's is its shared folder, OpenCloud 9 answers a path in a mountpoint with 404.
+func (c *Client) tree(sp Space) (string, string) {
+	if sp.root != "" {
+		return c.base + "/graph/v1.0/drives/" + url.PathEscape(sp.root), sp.root
+	}
+
+	return c.drive(sp), sp.ID
 }
 
 // lookup is p escaped for LibreGraph's path lookup.

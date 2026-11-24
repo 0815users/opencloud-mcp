@@ -97,6 +97,12 @@ func (m mount) driveJSON() map[string]any {
 	}
 }
 
+// below reports whether p of the space s is in one of the folders the user accepted; the caller
+// holds c.mu.
+func (c *Cloud) below(user string, s *space, p string) bool {
+	return slices.ContainsFunc(c.mounts(user), func(m mount) bool { return m.s == s && (p == m.p || strings.HasPrefix(p, m.p+"/")) })
+}
+
 // role is one of the sharing roles, for a file, a folder or a space ("root").
 type role struct{ id, name, on string }
 

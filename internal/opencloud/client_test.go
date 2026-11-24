@@ -612,3 +612,46 @@ func TestAFileInAFolderSharedWithTheUserIsReadAndWritten(t *testing.T) {
 		t.Errorf("the owner reading bob's note: %q %v", b, err)
 	}
 }
+
+func TestAFolderSharedWithTheUserIsListedAndLookedUpByPath(t *testing.T) {
+	_, _, bob, sp := sharedFolder(t)
+
+	if err := bob.Write(t.Context(), sp, "notes/bob.md", []byte("Bob's note.")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := bob.MakeFolder(t.Context(), sp, "notes/later"); err != nil {
+		t.Errorf("making a folder in the share: %v", err)
+	}
+
+	top, err := bob.List(t.Context(), sp, "")
+	if err != nil || !slices.ContainsFunc(top, func(e Entry) bool { return e.Path == "notes" && e.Folder }) {
+		t.Errorf("the top of the share: %+v %v", top, err)
+	}
+
+	notes, err := bob.List(t.Context(), sp, "notes")
+	if err != nil || len(notes) != 2 || !slices.ContainsFunc(notes, func(e Entry) bool { return e.Path == "notes/bob.md" && !e.Folder }) {
+		t.Errorf("a folder in the share: %+v %v", notes, err)
+	}
+
+	if _, err := bob.List(t.Context(), sp, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a missing folder in the share: %v", err)
+	}
+
+	it, err := bob.Item(t.Context(), sp, "notes/bob.md")
+	if err != nil || it.ID == "" || it.Folder || it.MIMEType != "text/markdown" {
+		t.Errorf("an item in the share: %+v %v", it, err)
+	}
+
+	if top, err := bob.Item(t.Context(), sp, ""); err != nil || !top.Folder {
+		t.Errorf("the top of the share as an item: %+v %v", top, err)
+	}
+
+	if _, err := bob.Item(t.Context(), sp, "nope.md"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a missing item in the share: %v", err)
+	}
+
+	if err := bob.Favorite(t.Context(), sp, "notes/bob.md", true); err != nil {
+		t.Errorf("a favorite in the share: %v", err)
+	}
+}

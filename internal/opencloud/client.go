@@ -60,6 +60,9 @@ type Space struct {
 	ETag string `json:"etag,omitempty"`
 	// Disabled is a project space its manager disabled, see DisableSpace.
 	Disabled bool `json:"disabled,omitempty"`
+
+	// root is the id of the shared folder of a share in the Shares space, a mountpoint
+	root string
 }
 
 // Entry is a file or folder of a space.
@@ -128,6 +131,9 @@ func (c *Cloud) client(who, credential string, sign func(*http.Request)) *Client
 // Who names the user the client is signed in as.
 func (c *Client) Who() string { return c.who }
 
+// mountpoint is the drive type of a share in the Shares space.
+const mountpoint = "mountpoint"
+
 // Spaces are the spaces the user sees, by LibreGraph's GET /me/drives.
 func (c *Client) Spaces(ctx context.Context) ([]Space, error) {
 	drives, resp, err := c.graph.MeDrivesApi.ListMyDrives(ctx).Execute()
@@ -149,10 +155,17 @@ func (c *Client) Spaces(ctx context.Context) ([]Space, error) {
 	for _, d := range drives.GetValue() {
 		root := d.GetRoot()
 		deleted := root.GetDeleted()
-		spaces = append(spaces, Space{
+		sp := Space{
 			ID: d.GetId(), Name: d.GetName(), Type: d.GetDriveType(), Description: d.GetDescription(), ETag: root.GetETag(),
 			Disabled: deleted.GetState() == "trashed",
-		})
+		}
+
+		if sp.Type == mountpoint {
+			remote := root.GetRemoteItem()
+			sp.root = remote.GetId()
+		}
+
+		spaces = append(spaces, sp)
 	}
 
 	return spaces, nil
